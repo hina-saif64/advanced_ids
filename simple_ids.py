@@ -25,6 +25,8 @@ from scapy.all import sniff
 from scapy.error import Scapy_Exception
 from scapy.layers.inet import IP, TCP
 
+from anomaly_detector import HybridAnomalyDetector
+
 # Configure logging
 logging.basicConfig(
     level=logging.INFO,
@@ -224,8 +226,21 @@ def block_ip_firewall(ip):
 
 ip_port_history = {}
 ip_syn_counter = {}
+anomaly_detector = HybridAnomalyDetector()
 
-def detect_attack_type(ip, port, packet):
+
+def _classify_anomaly_reasons(reasons):
+    """Map HybridAnomalyDetector reasons to an IDS attack type and severity."""
+    if "port_scan" in reasons:
+        return "Port Scan", "High"
+    if "syn_flood" in reasons:
+        return "SYN Flood", "Critical"
+    if "ssh_brute_force" in reasons:
+        return "SSH Brute Force", "Critical"
+    return "Statistical Anomaly", "High"
+
+
+def detect_attack_type(ip, port, packet, anomaly_result=None):
     """Detect attack type and severity"""
 
     if ip not in ip_port_history:
@@ -274,6 +289,9 @@ def detect_attack_type(ip, port, packet):
             if ip_syn_counter[ip] >= 20:
                 return "SYN Flood", "Critical"
 
+    if anomaly_result is not None and anomaly_result.is_anomalous:
+        return _classify_anomaly_reasons(anomaly_result.reasons)
+
     return "Unknown Suspicious Activity", "Low"
 
 # ---------------------------
@@ -290,14 +308,23 @@ def detect_suspicious_packet(packet):
 
         src_ip = packet[IP].src
         dst_port = packet[TCP].dport
+        packet_size = len(packet)
+        tcp_flags = packet[TCP].flags
 
         # Ignore already blocked IPs
         if src_ip in blocked_ips:
             if blocked_ips[src_ip]["status"] == "blocked":
                 return
 
-        # Ignore non-suspicious ports
-        if dst_port not in SUSPICIOUS_PORTS:
+        anomaly_result = anomaly_detector.observe_packet(
+            src_ip=src_ip,
+            dst_port=dst_port,
+            packet_size=packet_size,
+            tcp_flags=tcp_flags,
+        )
+
+        # Ignore non-suspicious ports unless flagged by hybrid anomaly detection
+        if dst_port not in SUSPICIOUS_PORTS and not anomaly_result.is_anomalous:
             return
 
         timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -322,7 +349,8 @@ def detect_suspicious_packet(packet):
         attack_type, severity = detect_attack_type(
             src_ip,
             dst_port,
-            packet
+            packet,
+            anomaly_result=anomaly_result,
         )
 
         blocked = attempt_count >= BLOCK_THRESHOLD
@@ -336,6 +364,7 @@ def detect_suspicious_packet(packet):
             f"-> Port {dst_port} "
             f"| {attack_type} "
             f"| Severity: {severity} "
+            f"| Anomaly Score: {anomaly_result.anomaly_score:.2f} "
             f"| Attempt #{attempt_count}"
         )
 
