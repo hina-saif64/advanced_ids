@@ -274,6 +274,19 @@ The IDS performs lightweight rule-based attack classification using observed net
 
 Attack classification is based on predefined heuristics and is intended for implementation and deployments.
 
+## Hybrid Anomaly Detection
+
+In addition to rule-based port heuristics, `simple_ids.py` integrates `HybridAnomalyDetector` from `anomaly_detector.py`. It evaluates each TCP packet over a per-source sliding time window using packet rate (pps), unique destination port count, SYN-ratio/SSH-attempt heuristics, and an online Welford Z-score baseline to produce a normalized `anomaly_score` (`0.0` to `1.0`) without changing the `alerts.csv` schema or environment variables.
+
+### Run the Benchmark Evaluation
+
+Simulate the 4 labeled traffic scenarios (Benign Traffic, Port Scan, SYN Flood, and SSH Brute Force) and write metrics to `benchmark_results.json`:
+
+```bash
+python benchmark_eval.py
+```
+
+The script prints Precision, Recall, F1-Score, False Positive Rate, and Mean Latency (ms).
 
 ## 🤝 Contributing
 
